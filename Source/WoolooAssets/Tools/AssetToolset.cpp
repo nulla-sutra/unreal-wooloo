@@ -1,5 +1,6 @@
 #include "WoolooAssets/Tools/AssetToolset.h"
 #include "WoolooAssets/Assets/AssetService.h"
+#include "WoolooAssets/Assets/GameplayEffectService.h"
 #include "WoolooAssets/Assets/ImportService.h"
 #include "WoolooAssets/Assets/PreviewService.h"
 #include "WoolooAssets/Assets/InspectionService.h"
@@ -33,6 +34,12 @@ FWoolooInspectionResult UWoolooAssetToolset::InspectAnimationSamples(const FStri
     const TArray<float>& SampleTimes, const TArray<FName>& BoneNames)
 {
     return Wooloo::Assets::InspectAnimation(AssetPath, SampleTimes, BoneNames);
+}
+
+FWoolooGameplayEffectCueResult UWoolooAssetToolset::AddGameplayEffectCue(const FString& EffectPackage,
+    const FString& AllowedPackageRoot, const FString& CueTag)
+{
+    return Wooloo::Assets::AddGameplayEffectCue(EffectPackage, AllowedPackageRoot, CueTag);
 }
 
 FWoolooReimportResult UWoolooAssetToolset::ReimportAsset(const FString& AssetPath, const FString& SourceFilename,

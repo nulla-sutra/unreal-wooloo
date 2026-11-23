@@ -76,6 +76,15 @@ struct WOOLOOASSETS_API FWoolooInspectionResult
 };
 
 USTRUCT(BlueprintType)
+struct WOOLOOASSETS_API FWoolooGameplayEffectCueResult
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadOnly, Category="Assets") bool bSuccess = false;
+    UPROPERTY(BlueprintReadOnly, Category="Assets") bool bAdded = false;
+    UPROPERTY(BlueprintReadOnly, Category="Assets") FString Message;
+};
+
+USTRUCT(BlueprintType)
 struct WOOLOOASSETS_API FWoolooAssetMove
 {
     GENERATED_BODY()

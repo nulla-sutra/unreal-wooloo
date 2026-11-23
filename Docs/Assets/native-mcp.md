@@ -6,6 +6,15 @@
 They use native editor APIs, contain no consuming-project naming conventions,
 and never start PIE, build C++, or execute Python.
 
+- `AddGameplayEffectCue(EffectPackage, AllowedPackageRoot, CueTag)` appends one
+  registered child of `GameplayCue` to an existing GameplayEffect Blueprint.
+  Pass a long package name such as `/Game/Combat/GE_SheathCancel`, an allowed root
+  such as `/Game/Combat`, and a cue such as `GameplayCue.Combat.Sheath.Cancel`.
+  Existing entries keep their tags and magnitude settings. An exact duplicate
+  returns `bSuccess=true` and `bAdded=false`. The edit supports Undo and stays in
+  memory until `WoolooBlueprint.WoolooBlueprintToolset.SaveBlueprint` saves it.
+  The tool also returns `Message` and does not compile the Blueprint, register
+  tags or dispatch the cue.
 - `ImportAsset(SourceFilename, DestinationPackage, Kind, AllowedPackageRoot,
   SkeletonPackage, NewSkeletonPackage, MaterialOverrides, bSRGB)` imports one
   new SkeletalMesh, Animation or Texture2D. Paths are package names without an

@@ -41,6 +41,13 @@ public:
     static FWoolooInspectionResult InspectAnimationSamples(const FString& AssetPath,
         const TArray<float>& SampleTimes, const TArray<FName>& BoneNames);
 
+    /** Append one registered cue to an existing GameplayEffect Blueprint in the allowed package root.
+     * Preserves existing entries. An existing exact tag succeeds with bAdded=false.
+     * Supports editor Undo. Leaves the edit unsaved and does not compile or execute the effect. */
+    UFUNCTION(BlueprintCallable, meta=(AICallable), Category="Assets")
+    static FWoolooGameplayEffectCueResult AddGameplayEffectCue(const FString& EffectPackage,
+        const FString& AllowedPackageRoot, const FString& CueTag);
+
     /** Native FBX reimport of one clean single-file asset, guarded by its reviewed disk SHA-256.
      * Backs up the original and validates a transient reimport first. Skeletons stay isolated.
      * Mesh materials must cover every new imported slot; an empty value explicitly clears a slot.
