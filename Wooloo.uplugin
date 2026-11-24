@@ -50,6 +50,13 @@
             "Type": "Editor",
             "LoadingPhase": "PostEngineInit",
             "TargetConfigurationAllowList": [ "Debug", "DebugGame", "Development" ]
+        },
+        {
+            "Name": "WoolooPIEClient",
+            "Type": "UncookedOnly",
+            "LoadingPhase": "PostEngineInit",
+            "TargetAllowList": [ "Editor" ],
+            "TargetConfigurationAllowList": [ "Debug", "DebugGame", "Development" ]
         }
     ],
     "Plugins": [
