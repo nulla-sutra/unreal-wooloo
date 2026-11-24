@@ -4,7 +4,7 @@ public class WoolooStateTree : ModuleRules
 {
     public WoolooStateTree(ReadOnlyTargetRules Target) : base(Target)
     {
-        PCHUsage = PCHUsageMode.Default;
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
         // Resolve module-qualified headers through Unreal's parent include paths.
         bLegacyParentIncludePaths = true;

@@ -4,7 +4,7 @@ public class WoolooPIE : ModuleRules
 {
     public WoolooPIE(ReadOnlyTargetRules Target) : base(Target)
     {
-        PCHUsage = PCHUsageMode.Default;
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         bLegacyParentIncludePaths = true;
 
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ToolsetRegistry" });
