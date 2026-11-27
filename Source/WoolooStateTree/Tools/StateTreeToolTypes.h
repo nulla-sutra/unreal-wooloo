@@ -19,8 +19,8 @@ struct WOOLOOSTATETREE_API FWoolooStateTreeEdit
 {
     GENERATED_BODY()
     /** AddState, RemoveState, AddTask, MoveTask, ReplaceTask, AddEvaluator, AddEnterCondition, AddTransitionCondition, SetInstanceProperties,
-     * RemoveNode, SetTransition, RemoveTransition, EnsureObjectParameter, RemoveRootParameter, BindProperty,
-     * BindPropertyFunction, RemoveBinding. */
+     * RemoveNode, SetTransition, RemoveTransition, EnsureObjectParameter, EnsureFloatParameter, RemoveRootParameter,
+     * BindProperty, BindPropertyFunction, RemoveBinding. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FString Operation;
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FGuid StateId;
     /** AddState parent; invalid creates a root. BindProperty source; invalid selects global parameters. */
@@ -32,14 +32,15 @@ struct WOOLOOSTATETREE_API FWoolooStateTreeEdit
      * An unchanged index succeeds without modifying the asset. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") int32 TargetIndex = INDEX_NONE;
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FGuid TransitionId;
-    /** AddState/EnsureObjectParameter require a name; naming added nodes is optional.
+    /** AddState, EnsureObjectParameter and EnsureFloatParameter require a name; naming added nodes is optional.
      * RemoveRootParameter removes an unbound name from the current and legacy editor parameter bags.
      * The name can exist only in the legacy bag after migration. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FName Name;
     /** AddTask: task struct or concrete UStateTreeTaskBlueprintBase class path (including Blueprint _C classes).
      * ReplaceTask/AddEvaluator/Conditions/BindPropertyFunction: native struct path. EnsureObjectParameter: object class path. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FString TypePath;
-    /** Editable instance fields using UE ImportText. ReplaceTask configures the replacement node struct itself. */
+    /** Editable instance fields using UE ImportText. ReplaceTask configures the replacement node struct itself.
+     * EnsureFloatParameter requires a single Value entry containing a finite JSON number as text. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") TMap<FString, FString> Properties;
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FGuid TargetStateId;
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FString Trigger = TEXT("OnTick");

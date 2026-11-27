@@ -522,6 +522,53 @@ namespace Wooloo::StateTree
         auto* Tree = LoadTree(Path);
         auto* Data = Tree ? Cast<UStateTreeEditorData>(Tree->EditorData) : nullptr;
         if (!Data) return Result(false, TEXT("StateTree editor data not found."));
+
+        FStructProperty* FloatParametersProperty = nullptr;
+        FInstancedPropertyBag StagedFloatParameters;
+        if (Edit.Operation == TEXT("EnsureFloatParameter"))
+        {
+            const auto* ValueText = Edit.Properties.Find(TEXT("Value"));
+            if (Edit.Name.IsNone() || !FInstancedPropertyBag::IsPropertyNameValid(Edit.Name)
+                || !ValueText || Edit.Properties.Num() != 1)
+                return Result(false, TEXT("A valid parameter Name and a single Properties.Value are required."));
+
+            // The engine JSON reader requires a container at the root.
+            TArray<TSharedPtr<FJsonValue>> ParsedValues;
+            const auto Reader = TJsonReaderFactory<>::Create(TEXT("[") + *ValueText + TEXT("]"));
+            if (!FJsonSerializer::Deserialize(Reader, ParsedValues)
+                || ParsedValues.Num() != 1 || !ParsedValues[0].IsValid() || ParsedValues[0]->Type != EJson::Number)
+                return Result(false, TEXT("Properties.Value must contain one JSON number."));
+            const auto Number = ParsedValues[0]->AsNumber();
+            if (!FMath::IsFinite(Number) || FMath::Abs(Number) > TNumericLimits<float>::Max())
+                return Result(false, TEXT("Properties.Value must be a finite Float."));
+            const auto Value = static_cast<float>(Number);
+
+            const auto& Parameters = Data->GetRootParametersPropertyBag();
+            const auto* Existing = Parameters.FindPropertyDescByName(Edit.Name);
+            if (Existing)
+            {
+                if (Existing->ValueType != EPropertyBagPropertyType::Float || Existing->ContainerTypes.Num() != 0)
+                    return Result(false, TEXT("Existing parameter has a different type; no changes applied."));
+                const auto CurrentValue = Parameters.GetValueFloat(Edit.Name);
+                if (!CurrentValue.IsValid())
+                    return Result(false, TEXT("Existing Float parameter could not be read."));
+                if (CurrentValue.GetValue() == Value)
+                    return Result(true, TEXT("Float parameter already has the requested value."),
+                        Data->GetRootParametersGuid());
+            }
+
+            FloatParametersProperty = FindFProperty<FStructProperty>(Data->GetClass(), TEXT("RootParameterPropertyBag"));
+            if (!FloatParametersProperty || FloatParametersProperty->Struct != FInstancedPropertyBag::StaticStruct())
+                return Result(false, TEXT("Root parameter property bag is unavailable in this engine version."));
+
+            // Stage the value before touching the editor object and keep existing property IDs intact.
+            StagedFloatParameters = Parameters;
+            if ((!Existing && StagedFloatParameters.AddProperty(Edit.Name, EPropertyBagPropertyType::Float)
+                    != EPropertyBagAlterationResult::Success)
+                || StagedFloatParameters.SetValueFloat(Edit.Name, Value) != EPropertyBagResult::Success)
+                return Result(false, TEXT("Float parameter could not be set; no changes applied."));
+        }
+
         auto* State = Data->GetMutableStateByID(Edit.StateId);
         // MoveTask validates and handles its no-op before starting an edit transaction.
         if (Edit.Operation == TEXT("MoveTask")) return MoveTask(*Tree, *Data, State, Edit);
@@ -539,7 +586,20 @@ namespace Wooloo::StateTree
             return Result(false, Message);
         };
 
-        if (Edit.Operation == TEXT("EnsureObjectParameter"))
+        if (FloatParametersProperty)
+        {
+            FEditPropertyChain Chain;
+            Chain.AddTail(FloatParametersProperty);
+            Chain.SetActivePropertyNode(FloatParametersProperty);
+            Chain.SetActiveMemberPropertyNode(FloatParametersProperty);
+            Data->PreEditChange(Chain);
+            *FloatParametersProperty->ContainerPtrToValuePtr<FInstancedPropertyBag>(Data) = MoveTemp(StagedFloatParameters);
+            FPropertyChangedEvent Event(FloatParametersProperty, EPropertyChangeType::ValueSet);
+            FPropertyChangedChainEvent ChainEvent(Chain, Event);
+            Data->PostEditChangeChainProperty(ChainEvent);
+            ChangedId = Data->GetRootParametersGuid();
+        }
+        else if (Edit.Operation == TEXT("EnsureObjectParameter"))
         {
             auto* Class = LoadClass<UObject>(nullptr, *Edit.TypePath);
             if (!Class || Edit.Name.IsNone()) return Fail(TEXT("Parameter name and object class are required."));
