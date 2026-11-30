@@ -36,8 +36,9 @@ struct WOOLOOSTATETREE_API FWoolooStateTreeEdit
      * RemoveRootParameter removes an unbound name from the current and legacy editor parameter bags.
      * The name can exist only in the legacy bag after migration. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FName Name;
-    /** AddTask: task struct or concrete UStateTreeTaskBlueprintBase class path (including Blueprint _C classes).
-     * ReplaceTask/AddEvaluator/Conditions/BindPropertyFunction: native struct path. EnsureObjectParameter: object class path. */
+    /** AddTask accepts a task struct or concrete UStateTreeTaskBlueprintBase class path.
+     * AddEvaluator accepts an evaluator struct or concrete UStateTreeEvaluatorBlueprintBase class path, including Blueprint _C classes.
+     * ReplaceTask, Conditions and BindPropertyFunction use native struct paths. EnsureObjectParameter uses an object class path. */
     UPROPERTY(BlueprintReadWrite, Category="StateTree") FString TypePath;
     /** Editable instance fields using UE ImportText. ReplaceTask configures the replacement node struct itself.
      * EnsureFloatParameter requires a single Value entry containing a finite JSON number as text. */

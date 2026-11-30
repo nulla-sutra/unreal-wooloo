@@ -1,6 +1,7 @@
 #include "WoolooStateTree/StateTree/StateTreeService.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Blueprint/StateTreeEvaluatorBlueprintBase.h"
 #include "Blueprint/StateTreeTaskBlueprintBase.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
@@ -673,19 +674,38 @@ namespace Wooloo::StateTree
         }
         else if (Edit.Operation == TEXT("AddEvaluator"))
         {
-            auto* Struct = LoadObject<UScriptStruct>(nullptr, *Edit.TypePath);
-            if (!Struct || !Struct->IsChildOf(FStateTreeEvaluatorBase::StaticStruct())
+            if (Data->Schema && !Data->Schema->AllowEvaluators())
+                return Fail(TEXT("This schema does not allow evaluators."));
+            auto* Type = LoadObject<UStruct>(nullptr, *Edit.TypePath);
+            auto* Struct = Cast<UScriptStruct>(Type);
+            auto* EvaluatorClass = Cast<UClass>(Type);
+            if (EvaluatorClass)
+            {
+                if (!EvaluatorClass->IsChildOf(UStateTreeEvaluatorBlueprintBase::StaticClass())
+                    || EvaluatorClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
+                    || (Data->Schema && !Data->Schema->IsClassAllowed(EvaluatorClass)))
+                    return Fail(TEXT("A concrete StateTree evaluator class allowed by the schema is required."));
+            }
+            else if (!Struct || !Struct->IsChildOf(FStateTreeEvaluatorBase::StaticStruct())
                 || Struct == FStateTreeEvaluatorBase::StaticStruct()
                 || Struct == FStateTreeEvaluatorCommonBase::StaticStruct()
-                || (Data->Schema && (!Data->Schema->AllowEvaluators() || !Data->Schema->IsStructAllowed(Struct))))
-                return Fail(TEXT("A native evaluator allowed by the schema is required."));
+                || Struct == FStateTreeBlueprintEvaluatorWrapper::StaticStruct()
+                || (Data->Schema && !Data->Schema->IsStructAllowed(Struct)))
+                return Fail(TEXT("A concrete evaluator struct or evaluator class allowed by the schema is required."));
             UObject* ExistingOwner = nullptr;
             if (Edit.NodeId.IsValid() && FindNode(*Data, Edit.NodeId, ExistingOwner))
                 return Fail(
                     TEXT("Node ID already exists."));
 
             FStateTreeEditorNode Added;
-            Added.InitializeAs(Data, Struct);
+            if (EvaluatorClass)
+            {
+                // The StateTree uses this class to allocate the evaluator instance under the editor data.
+                FStateTreeBlueprintEvaluatorWrapper Wrapper;
+                Wrapper.EvaluatorClass = EvaluatorClass;
+                Added.InitializeAs<FStateTreeBlueprintEvaluatorWrapper>(Data, MoveTemp(Wrapper));
+            }
+            else Added.InitializeAs(Data, Struct);
             if (Edit.NodeId.IsValid()) Added.ID = Edit.NodeId;
             if (!Edit.Name.IsNone()) Added.SetNodeName(Edit.Name);
             if (!ImportInstance(Added, Data, Edit.Properties, true, Error)) return Fail(Error);

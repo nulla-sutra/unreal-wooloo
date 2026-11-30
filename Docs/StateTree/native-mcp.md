@@ -36,6 +36,7 @@ the responsibility of the integration invoking the tools.
 | AddState | Name; SourceId parent or invalid for a root; optional StateId |
 | RemoveState | StateId; removes that subtree from the hierarchy |
 | AddTask | StateId, TypePath (task UScriptStruct or concrete UStateTreeTaskBlueprintBase class), optional NodeId/Name, Properties |
+| AddEvaluator | TypePath (evaluator UScriptStruct or concrete UStateTreeEvaluatorBlueprintBase class), optional NodeId/Name, Properties |
 | AddEnterCondition | StateId, TypePath (condition UScriptStruct), optional NodeId/Name, Properties |
 | AddTransitionCondition | StateId, TransitionId, TypePath, optional NodeId/Name, Properties |
 | SetInstanceProperties | NodeId, Properties |
@@ -57,6 +58,12 @@ FStateTreeBlueprintTaskWrapper with that class before calling the native
 FStateTreeEditorNode::InitializeAs initializer. This allocates the transactional
 instance object with its state as Outer. Do not supply a bare wrapper struct
 instead of the task class. Condition creation still requires native structs.
+
+For a Blueprint evaluator, pass its generated class path ending in `_C` to
+`AddEvaluator`. The schema must allow evaluators and accept the class. The
+engine creates the evaluator instance under the tree's editor data. Use the
+returned `EntityId` to bind the evaluator's inputs and to use its outputs as
+binding sources.
 
 Properties is a map of top-level editable instance fields to UE ImportText strings.
 For nested configuration, supply its full struct literal as one field value. The
