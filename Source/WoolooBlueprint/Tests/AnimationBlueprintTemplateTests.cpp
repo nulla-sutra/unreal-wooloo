@@ -1,6 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS && (UE_BUILD_DEBUG || UE_BUILD_DEVELOPMENT)
 
-#include "WoolooBlueprint/Tools/BlueprintToolset.h"
+#include "WoolooBlueprint/Tools/WoolooBlueprintToolset.h"
 
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimInstance.h"

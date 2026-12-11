@@ -1,6 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS && (UE_BUILD_DEBUG || UE_BUILD_DEVELOPMENT)
 
-#include "WoolooAssets/Tools/AssetToolset.h"
+#include "WoolooAssets/Tools/WoolooAssetToolset.h"
 #include "WoolooAssets/Assets/AssetWriteGuard.h"
 #include "WoolooAssets/Assets/ReimportService.h"
 

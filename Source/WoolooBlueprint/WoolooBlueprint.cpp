@@ -1,5 +1,5 @@
 #include "Modules/ModuleManager.h"
-#include "WoolooBlueprint/Tools/BlueprintToolset.h"
+#include "WoolooBlueprint/Tools/WoolooBlueprintToolset.h"
 #include "ToolsetRegistry/UToolsetRegistry.h"
 #include "UObject/UObjectGlobals.h"
 

@@ -1,4 +1,4 @@
-#include "WoolooMaterial/Tools/MaterialToolset.h"
+#include "WoolooMaterial/Tools/WoolooMaterialToolset.h"
 #include "WoolooMaterial/Parameters/MaterialParameterCollectionService.h"
 #include "WoolooMaterial/Materials/SurfaceMaterialService.h"
 

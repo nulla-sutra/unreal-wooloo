@@ -1,6 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS && (UE_BUILD_DEBUG || UE_BUILD_DEVELOPMENT)
 
-#include "WoolooMaterial/Tools/MaterialToolset.h"
+#include "WoolooMaterial/Tools/WoolooMaterialToolset.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Dom/JsonObject.h"

@@ -2,7 +2,7 @@
 
 #include "ToolsetRegistry/ToolsetDefinition.h"
 #include "WoolooBlueprint/Tools/BlueprintToolTypes.h"
-#include "BlueprintToolset.generated.h"
+#include "WoolooBlueprintToolset.generated.h"
 
 UCLASS(BlueprintType, Hidden)
 class WOOLOOBLUEPRINT_API UWoolooBlueprintToolset : public UToolsetDefinition

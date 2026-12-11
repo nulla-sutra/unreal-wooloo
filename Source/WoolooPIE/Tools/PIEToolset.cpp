@@ -12,6 +12,7 @@
 #include "ISessionServicesModule.h"
 #include "Misc/Base64.h"
 #include "Misc/DateTime.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "Modules/ModuleManager.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
@@ -24,6 +25,12 @@
 
 namespace
 {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+using UStandaloneRequestResult = UAsyncFunctionResultString;
+#else
+using UStandaloneRequestResult = UToolCallAsyncResultString;
+#endif
+
 TSharedPtr<ISessionManager> GetStandaloneSessionManager()
 {
     auto* SessionServices = FModuleManager::LoadModulePtr<ISessionServicesModule>(TEXT("SessionServices"));
@@ -95,13 +102,13 @@ FStandaloneRequestTickers& GetStandaloneRequestTickers()
     return Tickers;
 }
 
-void SendStandaloneRequest(UToolCallAsyncResultString& Result, const TSharedRef<ISessionInstanceInfo>& Target,
+void SendStandaloneRequest(UStandaloneRequestResult& Result, const TSharedRef<ISessionInstanceInfo>& Target,
     const FGuid& RequestId, const TCHAR* LogCategory, const FString& Command, double TimeoutSeconds)
 {
     const auto ResponsePrefix = FString::Printf(TEXT("%s: %s "), LogCategory, *RequestId.ToString(EGuidFormats::Digits));
     // Session Services already forwards the target's logs. Only inspect entries received after this request.
     const auto TickHandle = FTSTicker::GetCoreTicker().AddTicker(TEXT("WoolooStandaloneRequest"), 0.05f,
-        [Process = TWeakPtr<ISessionInstanceInfo>(Target), PendingResult = TStrongObjectPtr<UToolCallAsyncResultString>(&Result),
+        [Process = TWeakPtr<ISessionInstanceInfo>(Target), PendingResult = TStrongObjectPtr<UStandaloneRequestResult>(&Result),
             InstanceId = Target->GetInstanceId(), RequestId, ResponsePrefix, NextLogIndex = Target->GetLog().Num(),
             Deadline = FPlatformTime::Seconds() + TimeoutSeconds](float) mutable
         {
@@ -211,10 +218,10 @@ FWoolooPIEResult UWoolooPIEToolset::DescribeStandaloneSessions()
     return Result;
 }
 
-UToolCallAsyncResultString* UWoolooPIEToolset::DescribeStandalonePlayer(const FGuid& SessionId, const FGuid& InstanceId,
+UStandaloneRequestResult* UWoolooPIEToolset::DescribeStandalonePlayer(const FGuid& SessionId, const FGuid& InstanceId,
     const FString& ExpectedMapPackage, int32 LocalPlayerIndex)
 {
-    auto* Result = NewObject<UToolCallAsyncResultString>();
+    auto* Result = NewObject<UStandaloneRequestResult>();
     if (!IsInGameThread() || !SessionId.IsValid() || !InstanceId.IsValid() || LocalPlayerIndex < 0
         || !FPackageName::IsValidLongPackageName(ExpectedMapPackage))
     {
@@ -238,10 +245,10 @@ UToolCallAsyncResultString* UWoolooPIEToolset::DescribeStandalonePlayer(const FG
     return Result;
 }
 
-UToolCallAsyncResultString* UWoolooPIEToolset::InjectStandaloneDebugKeySequence(const FGuid& SessionId, const FGuid& InstanceId,
+UStandaloneRequestResult* UWoolooPIEToolset::InjectStandaloneDebugKeySequence(const FGuid& SessionId, const FGuid& InstanceId,
     const FString& ExpectedMapPackage, const FWoolooPIEPlayerTarget& Target, const TArray<FWoolooPIEDebugKeyStep>& Steps)
 {
-    auto* Result = NewObject<UToolCallAsyncResultString>();
+    auto* Result = NewObject<UStandaloneRequestResult>();
     if (!IsInGameThread() || GAllowActorScriptExecutionInEditor)
     {
         Result->SetError(TEXT("Standalone Debug Key input requires the native game thread without an editor script execution guard."));

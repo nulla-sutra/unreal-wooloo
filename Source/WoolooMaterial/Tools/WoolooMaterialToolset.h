@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "ToolsetRegistry/ToolsetDefinition.h"
 #include "WoolooMaterial/Tools/MaterialToolTypes.h"
-#include "MaterialToolset.generated.h"
+#include "WoolooMaterialToolset.generated.h"
 
 UCLASS(BlueprintType, Hidden)
 class WOOLOOMATERIAL_API UWoolooMaterialToolset : public UToolsetDefinition

@@ -156,9 +156,6 @@ struct WOOLOOMUTABLE_API FMutableToolParameter
     UPROPERTY(BlueprintReadWrite, Category = "Mutable")
     FString Type;
 
-    UPROPERTY(BlueprintReadWrite, Category = "Mutable")
-    bool bMultidimensional = false;
-
     /** Scalar defaults are returned as text; other parameter types have no value here. */
     UPROPERTY(BlueprintReadWrite, Category = "Mutable")
     bool bHasDefaultValue = false;
@@ -166,7 +163,7 @@ struct WOOLOOMUTABLE_API FMutableToolParameter
     UPROPERTY(BlueprintReadWrite, Category = "Mutable")
     FString DefaultValue;
 
-    /** Default named choice for an Int parameter; not an enum display index. */
+    /** Default named choice for an Enum parameter; not an option index. */
     UPROPERTY(BlueprintReadWrite, Category = "Mutable")
     FString DefaultOption;
 

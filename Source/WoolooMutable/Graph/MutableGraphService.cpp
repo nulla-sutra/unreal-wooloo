@@ -705,17 +705,16 @@ FMutableToolResult FMutableGraphService::GetParameters(const FString& AssetPath,
         Parameter.Name = Object->GetParameterName(Index);
         const auto Type = Object->GetParameterTypeByName(Parameter.Name);
         Parameter.Type = StaticEnum<EMutableParameterType>()->GetNameStringByValue(static_cast<int64>(Type));
-        Parameter.bMultidimensional = Object->IsParameterMultidimensional(Parameter.Name);
         switch (Type)
         {
-        case EMutableParameterType::Int:
+        case EMutableParameterType::Enum:
             Parameter.bHasDefaultValue = true;
             Parameter.DefaultValue = FString::FromInt(Object->GetEnumParameterDefaultValue(Parameter.Name));
             for (int32 Option = 0; Option < Object->GetEnumParameterNumValues(Parameter.Name); ++Option)
             {
                 Parameter.Options.Add(Object->GetEnumParameterValue(Parameter.Name, Option));
             }
-            if (!Parameter.bMultidimensional && !Parameter.Options.IsEmpty())
+            if (!Parameter.Options.IsEmpty())
             {
                 Parameter.DefaultOption = Defaults->GetEnumParameterSelectedOption(Parameter.Name);
             }

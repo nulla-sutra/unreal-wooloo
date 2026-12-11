@@ -1,7 +1,7 @@
 #include "Modules/ModuleManager.h"
 #include "ToolsetRegistry/UToolsetRegistry.h"
 #include "UObject/UObjectGlobals.h"
-#include "WoolooAssets/Tools/AssetToolset.h"
+#include "WoolooAssets/Tools/WoolooAssetToolset.h"
 
 class FWoolooAssetsModule final : public IModuleInterface
 {

@@ -1,6 +1,11 @@
 #pragma once
 
+#include "Misc/EngineVersionComparison.h"
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+#include "AsyncFunctionResult/AsyncFunctionResultString.h"
+#else
 #include "ToolsetRegistry/ToolCallAsyncResultString.h"
+#endif
 #include "ToolsetRegistry/ToolsetDefinition.h"
 #include "WoolooPIE/Tools/PIEToolTypes.h"
 #include "PIEToolset.generated.h"
@@ -22,6 +27,18 @@ public:
     UFUNCTION(BlueprintCallable, meta=(AICallable), Category="PIE")
     static FWoolooPIEResult DescribeStandaloneSessions();
 
+    // UHT needs the concrete reflected class. UE 5.9 moved async results out of ToolsetRegistry.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    /** Read the local Controller and Pawn in the selected standalone network client. */
+    UFUNCTION(BlueprintCallable, meta=(AICallable), Category="PIE")
+    static UAsyncFunctionResultString* DescribeStandalonePlayer(const FGuid& SessionId, const FGuid& InstanceId,
+        const FString& ExpectedMapPackage, int32 LocalPlayerIndex);
+
+    /** Submit paced native Debug Key taps in the selected standalone network client. Returns the submitted count. */
+    UFUNCTION(BlueprintCallable, meta=(AICallable), Category="PIE")
+    static UAsyncFunctionResultString* InjectStandaloneDebugKeySequence(const FGuid& SessionId, const FGuid& InstanceId,
+        const FString& ExpectedMapPackage, const FWoolooPIEPlayerTarget& Target, const TArray<FWoolooPIEDebugKeyStep>& Steps);
+#else
     /** Read the local Controller and Pawn in the selected standalone network client. */
     UFUNCTION(BlueprintCallable, meta=(AICallable), Category="PIE")
     static UToolCallAsyncResultString* DescribeStandalonePlayer(const FGuid& SessionId, const FGuid& InstanceId,
@@ -31,6 +48,7 @@ public:
     UFUNCTION(BlueprintCallable, meta=(AICallable), Category="PIE")
     static UToolCallAsyncResultString* InjectStandaloneDebugKeySequence(const FGuid& SessionId, const FGuid& InstanceId,
         const FString& ExpectedMapPackage, const FWoolooPIEPlayerTarget& Target, const TArray<FWoolooPIEDebugKeyStep>& Steps);
+#endif
 
     /** Submit one frame of native Enhanced Input. Success means submitted, not ability/network success. */
     UFUNCTION(BlueprintCallable, meta=(AICallable), Category="PIE")
