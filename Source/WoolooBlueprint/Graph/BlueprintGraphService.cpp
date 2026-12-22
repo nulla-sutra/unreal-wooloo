@@ -15,6 +15,7 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Factories/AnimBlueprintFactory.h"
 #include "InputAction.h"
+#include "InputCoreTypes.h"
 #include "K2Node_BaseAsyncTask.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_EnhancedInputAction.h"
@@ -174,9 +175,9 @@ FWoolooBlueprintResult Describe(const FString& Path)
 {
     auto* Asset = LoadBlueprint(Path);
     if (!Asset) return Result(false, TEXT("Blueprint not found."));
-    auto Json = MakeShared<FJsonObject>();
+    const auto Json = MakeShared<FJsonObject>();
     Json->SetStringField(TEXT("parent_class"), GetPathNameSafe(Asset->ParentClass));
-    Json->SetStringField(TEXT("status"), StaticEnum<EBlueprintStatus>()->GetNameStringByValue(Asset->Status));
+    Json->SetStringField(TEXT("status"), UEnum::GetValueAsString(Asset->Status));
     TArray<TSharedPtr<FJsonValue>> GraphItems;
     for (const auto* Graph : Graphs(*Asset))
     {
@@ -300,9 +301,24 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
                 Call->SetFromFunction(Function);
             }
             if (!Added->IsCompatibleWithGraph(Graph)) return Fail(TEXT("Node class is incompatible with this graph."));
-            if (!ImportProperties(*Added, Edit.Properties, false, Error)) return Fail(Error);
+            // InputBlueprintNodes keeps the debug key node private. Its spawner assigns the
+            // read-only FKey before pin allocation. Keep this exception local to new nodes.
+            auto Properties = Edit.Properties;
+            if (Class->GetPathName() == TEXT("/Script/InputBlueprintNodes.K2Node_InputDebugKey"))
+            {
+                FString KeyName;
+                const auto* Field = FindFProperty<FStructProperty>(Class, TEXT("InputKey"));
+                if (!Field || Field->Struct != FKey::StaticStruct() ||
+                    !Properties.RemoveAndCopyValue(TEXT("InputKey"), KeyName))
+                    return Fail(TEXT("A Debug Key event requires an InputKey name."));
+                const FKey Key{FName(*KeyName)};
+                if (!Key.IsValid() || Key == EKeys::AnyKey || !Key.IsBindableInBlueprints())
+                    return Fail(TEXT("InputKey must name a concrete Blueprint-bindable key."));
+                *Field->ContainerPtrToValuePtr<FKey>(Added) = Key;
+            }
+            if (!ImportProperties(*Added, Properties, false, Error)) return Fail(Error);
             // Match native node spawning: configure the factory/action before AllocateDefaultPins.
-            ImportProperties(*Added, Edit.Properties, true, Error, false);
+            ImportProperties(*Added, Properties, true, Error, false);
             if (const auto* Input = Cast<UK2Node_EnhancedInputAction>(Added))
             {
                 if (!IsValid(Input->InputAction.Get()))
