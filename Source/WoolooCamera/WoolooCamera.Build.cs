@@ -8,6 +8,6 @@ public class WoolooCamera : ModuleRules
         bLegacyParentIncludePaths = true;
 
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "ToolsetRegistry" });
-        PrivateDependencyModuleNames.AddRange(new[] { "GameplayCameras", "UnrealEd", "AssetRegistry", "Json" });
+        PrivateDependencyModuleNames.AddRange(new[] { "GameplayCameras", "StateTreeModule", "UnrealEd", "AssetRegistry", "Json" });
     }
 }

@@ -12,6 +12,31 @@ restart, start `ModelContextProtocol.StartServer`, refresh tools if needed, and
 inspect `list_toolsets` and `describe_toolset` before using `call_tool`. Adding
 source alone does not expose the tool in an already-running editor.
 
+## CreateBlueprintCameraRig
+
+`CreateBlueprintCameraRig(AssetPath, AllowedPackageRoot, EvaluatorClassPath)` creates a new native Camera Rig
+with one registered Blueprint camera node at its root. Pass a long package name, a narrow mounted content
+folder and the compiled generated class path of a concrete Blueprint camera node evaluator. For example,
+use `/Game/Example/Rigs/CR_Orbit`, `/Game/Example/Rigs` and `/Game/Example/BP_Orbit.BP_Orbit_C`.
+
+Stop PIE first. Existing packages, redirected classes and stale evaluator Blueprints are rejected.
+The Rig owns the node and the node owns its evaluator template. The tool builds the Rig in memory
+and returns JSON with `success`, `asset_path`, `new_node_path`, `dirty` and diagnostics in `message`.
+The shared response field `old_node_path` is empty for creation. Build errors leave the new Rig unsaved
+for inspection. Correct the reported problems on that Rig before saving. The tool never saves or submits assets.
+
+## CreateStateTreeCameraAsset
+
+`CreateStateTreeCameraAsset(AssetPath, AllowedPackageRoot, StateTreePath)` creates a new native Camera Asset
+with a StateTree Camera Director. For example, pass `/Game/Example/Camera/CA_Showcase`,
+`/Game/Example/Camera` and `/Game/Example/Camera/ST_Showcase`. The tree must be compiled, ready to run and
+use the Gameplay Camera Director schema. Its reference synchronizes the director's parameters on assignment.
+
+The same editor, path and overwrite checks apply as for Rig creation. The asset owns the director and
+references the existing tree. The native camera build checks referenced Rigs. The JSON result uses
+`new_node_path` for the director relative to its Camera Asset. Review `success` and `message` before saving.
+The tool leaves the new asset in memory even if the build reports an error and does not save dependencies.
+
 ## ReplaceCameraRigNode
 
 ```cpp

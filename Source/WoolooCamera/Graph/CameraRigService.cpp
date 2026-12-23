@@ -1,18 +1,25 @@
 #include "WoolooCamera/Graph/CameraRigService.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Build/CameraBuildContext.h"
+#include "Core/CameraAsset.h"
 #include "Core/CameraNode.h"
 #include "Core/CameraRigAsset.h"
 #include "Core/ObjectTreeGraphRootObject.h"
 #include "CoreGlobals.h"
+#include "Directors/CameraDirectorStateTreeSchema.h"
+#include "Directors/StateTreeCameraDirector.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
+#include "Engine/Blueprint.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/StringOutputDevice.h"
+#include "Nodes/Utility/BlueprintCameraNode.h"
 #include "ScopedTransaction.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "StateTree.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/Package.h"
 #include "UObject/SoftObjectPath.h"
@@ -54,6 +61,35 @@ bool InScope(const FString& Path, FString Root)
         && FPackageName::TryConvertLongPackageNameToFilename(Path, Filename)
         && !FPaths::IsUnderDirectory(FPaths::ConvertRelativePathToFull(Filename),
             FPaths::ConvertRelativePathToFull(FPaths::EngineDir()));
+}
+
+FString CheckNewAsset(const FString& AssetPath, const FString& AllowedPackageRoot)
+{
+    if (!IsInGameThread() || !GEditor || GEditor->PlayWorld || GIsTransacting || GEditor->IsTransactionActive())
+        return TEXT("Creation requires an idle editor with PIE stopped.");
+    if (!InScope(AssetPath, AllowedPackageRoot))
+        return TEXT("Expected a new package below the allowed content folder.");
+    const auto AssetName = FPackageName::GetShortName(AssetPath);
+    const auto ObjectPath = AssetPath + TEXT(".") + AssetName;
+    if (!FPackageName::IsValidObjectPath(ObjectPath) || AssetName.Equals(TEXT("None"), ESearchCase::IgnoreCase))
+        return TEXT("Invalid camera asset name.");
+    auto& Registry = FAssetRegistryModule::GetRegistry();
+    if (Registry.IsLoadingAssets() || FindPackage(nullptr, *AssetPath) || FPackageName::DoesPackageExist(AssetPath)
+        || Registry.GetAssetByObjectPath(FSoftObjectPath(ObjectPath)).IsValid())
+        return TEXT("Wait for discovery and use an unused package path. Existing packages cannot be replaced.");
+    return {};
+}
+
+FString FinishCreation(UObject* Asset, const UObject* Root, const UE::Cameras::FCameraBuildLog& Log)
+{
+    FAssetRegistryModule::AssetCreated(Asset);
+    Asset->MarkPackageDirty();
+    FString Message = Log.HasErrors() ? TEXT("Asset created with build errors and left unsaved.")
+                                      : TEXT("Asset built and left unsaved.");
+    for (const auto& Entry : Log.GetMessages())
+        Message += TEXT("\n") + Entry.ToString();
+    const auto* Package = Asset->GetOutermost();
+    return Result(Package->GetName(), {}, Root->GetPathName(Asset), !Log.HasErrors(), Package->IsDirty(), Message);
 }
 
 bool HasChildren(UCameraNode& Node)
@@ -205,6 +241,84 @@ bool StageProperties(UCameraNode& Candidate, const TMap<FString, FString>& Prope
     }
     return true;
 }
+}
+
+FString CreateBlueprintRig(const FString& AssetPath, const FString& AllowedPackageRoot,
+    const FString& EvaluatorClassPath)
+{
+    const auto Refuse = [&](const FString& Message)
+    {
+        return Result(AssetPath, {}, {}, false, false, Message);
+    };
+    if (const auto Error = CheckNewAsset(AssetPath, AllowedPackageRoot); !Error.IsEmpty()) return Refuse(Error);
+    if (!EvaluatorClassPath.EndsWith(TEXT("_C")) || EvaluatorClassPath.Len() >= NAME_SIZE
+        || !FPackageName::IsValidObjectPath(EvaluatorClassPath))
+        return Refuse(TEXT("Expected a full evaluator Blueprint generated class path."));
+
+    auto* TemplateProperty = FindFProperty<FObjectPropertyBase>(UBlueprintCameraNode::StaticClass(),
+        TEXT("CameraNodeEvaluatorTemplate"));
+    if (!TemplateProperty || !TemplateProperty->HasAllPropertyFlags(CPF_Edit | CPF_InstancedReference)
+        || TemplateProperty->PropertyClass != UBlueprintCameraNodeEvaluator::StaticClass())
+        return Refuse(TEXT("This engine does not expose the expected instanced camera node evaluator."));
+    auto* EvaluatorClass = LoadClass<UBlueprintCameraNodeEvaluator>(nullptr, *EvaluatorClassPath, nullptr, LOAD_NoWarn);
+    const auto* Blueprint = EvaluatorClass ? Cast<UBlueprint>(EvaluatorClass->ClassGeneratedBy) : nullptr;
+    if (!Blueprint || Blueprint->GeneratedClass != EvaluatorClass
+        || (Blueprint->Status != BS_UpToDate && Blueprint->Status != BS_UpToDateWithWarnings)
+        || EvaluatorClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
+        || !EvaluatorClass->GetPathName().Equals(EvaluatorClassPath, ESearchCase::IgnoreCase))
+        return Refuse(TEXT("Compile the concrete Blueprint camera node evaluator before creating the Rig."));
+
+    auto* Package = CreatePackage(*AssetPath);
+    if (!Package) return Refuse(TEXT("Could not create the Camera Rig package."));
+    const auto AssetName = FPackageName::GetShortName(AssetPath);
+    auto* Rig = NewObject<UCameraRigAsset>(Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
+    auto* Node = NewObject<UBlueprintCameraNode>(Rig, NAME_None, RF_Transactional);
+    Rig->RootNode = Node;
+    Node->GraphNodePos = FIntVector2(384, 0);
+    static_cast<IObjectTreeGraphRootObject*>(Rig)->AddConnectableObject(UCameraRigAsset::NodeTreeGraphName, Node);
+
+    // The native details panel uses this instanced property. Notify it so the node rebuilds its parameter overrides.
+    auto* Evaluator = NewObject<UBlueprintCameraNodeEvaluator>(Node, EvaluatorClass, NAME_None, RF_Transactional);
+    Node->PreEditChange(TemplateProperty);
+    TemplateProperty->SetObjectPropertyValue_InContainer(Node, Evaluator);
+    FPropertyChangedEvent Changed(TemplateProperty, EPropertyChangeType::ValueSet);
+    static_cast<UObject*>(Node)->PostEditChangeProperty(Changed);
+
+    UE::Cameras::FCameraBuildLog Log;
+    UE::Cameras::FCameraBuildContext Context(Log, UE::Cameras::ECameraBuildReason::UserAction);
+    Rig->BuildCameraRig(Context);
+    return FinishCreation(Rig, Node, Log);
+}
+
+FString CreateStateTreeCamera(const FString& AssetPath, const FString& AllowedPackageRoot,
+    const FString& StateTreePath)
+{
+    const auto Refuse = [&](const FString& Message)
+    {
+        return Result(AssetPath, {}, {}, false, false, Message);
+    };
+    if (const auto Error = CheckNewAsset(AssetPath, AllowedPackageRoot); !Error.IsEmpty()) return Refuse(Error);
+    if (StateTreePath.Len() >= NAME_SIZE || !FPackageName::IsValidLongPackageName(StateTreePath))
+        return Refuse(TEXT("Expected a StateTree package name."));
+
+    const auto ObjectPath = StateTreePath + TEXT(".") + FPackageName::GetShortName(StateTreePath);
+    auto* Tree = LoadObject<UStateTree>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn);
+    if (!Tree || !Tree->GetPathName().Equals(ObjectPath, ESearchCase::IgnoreCase) || !Tree->IsReadyToRun()
+        || !Tree->GetSchema() || !Tree->GetSchema()->IsA<UCameraDirectorStateTreeSchema>())
+        return Refuse(TEXT("Compile a StateTree with the Gameplay Camera Director schema first."));
+
+    auto* Package = CreatePackage(*AssetPath);
+    if (!Package) return Refuse(TEXT("Could not create the camera package."));
+    const auto AssetName = FPackageName::GetShortName(AssetPath);
+    auto* Camera = NewObject<UCameraAsset>(Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
+    auto* Director = NewObject<UStateTreeCameraDirector>(Camera, NAME_None, RF_Transactional);
+    Director->StateTreeReference.SetStateTree(Tree);
+    Camera->SetCameraDirector(Director);
+
+    UE::Cameras::FCameraBuildLog Log;
+    UE::Cameras::FCameraBuildContext Context(Log, UE::Cameras::ECameraBuildReason::UserAction);
+    Camera->BuildCamera(Context);
+    return FinishCreation(Camera, Director, Log);
 }
 
 FString ReplaceRigNode(const FString& AssetPath, const FString& AllowedPackageRoot,
