@@ -13,6 +13,9 @@
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/Level.h"
+#include "Engine/LevelScriptBlueprint.h"
+#include "Engine/World.h"
 #include "Factories/AnimBlueprintFactory.h"
 #include "InputAction.h"
 #include "InputCoreTypes.h"
@@ -55,6 +58,14 @@ bool InScope(const FString& Path, FString Root)
 }
 UBlueprint* LoadBlueprint(const FString& Path)
 { return FPackageName::IsValidLongPackageName(Path) ? LoadObject<UBlueprint>(nullptr, *Path) : nullptr; }
+
+constexpr auto DebugKeyClassPath = TEXT("/Script/InputBlueprintNodes.K2Node_InputDebugKey");
+
+bool IsConcreteDebugKey(const FKey& Key)
+{
+    return Key.IsValid() && Key != EKeys::AnyKey && Key.IsBindableInBlueprints();
+}
+
 TArray<UEdGraph*> Graphs(UBlueprint& Asset)
 {
     TArray<UEdGraph*> Out;
@@ -241,10 +252,51 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
 {
     if (GEditor && GEditor->PlayWorld) return Result(false, TEXT("Stop PIE before authoring assets."));
     if (!InScope(Path, Root)) return Result(false, TEXT("Asset path is outside the explicit content root."));
-    auto* Asset = LoadBlueprint(Path);
-    if (!Asset) return Result(false, TEXT("Blueprint not found."));
+    const bool bLevelKey = Edit.Operation == TEXT("AddLevelDebugKey");
+    ULevel* Level = nullptr;
+    UBlueprint* Asset = nullptr;
+    UClass* DebugKeyClass = nullptr;
+    if (bLevelKey)
+    {
+        // A Level Blueprint belongs to its ULevel. Never load a different map to resolve this operation.
+        auto* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+        Level = World ? World->PersistentLevel.Get() : nullptr;
+        if (!Level || World->WorldType != EWorldType::Editor ||
+            !Level->GetOutermost()->GetName().Equals(Path, ESearchCase::CaseSensitive))
+            return Result(false, TEXT("AssetPath must match the current editor world's persistent map package."));
+
+        // Validate before GetLevelScriptBlueprint(false), which creates and dirties the level script.
+        const auto* KeyName = Edit.Properties.Find(TEXT("InputKey"));
+        if (Edit.GraphName != TEXT("EventGraph") || !Edit.ClassPath.IsEmpty() || !Edit.FunctionPath.IsEmpty() ||
+            !KeyName || Edit.Properties.Num() != 1 || !IsConcreteDebugKey(FKey{FName(**KeyName)}))
+            return Result(false, TEXT("AddLevelDebugKey requires EventGraph and only Properties.InputKey with a concrete key."));
+        DebugKeyClass = LoadClass<UEdGraphNode>(nullptr, DebugKeyClassPath);
+        const auto* KeyField = DebugKeyClass ? FindFProperty<FStructProperty>(DebugKeyClass, TEXT("InputKey")) : nullptr;
+        if (!KeyField || KeyField->Struct != FKey::StaticStruct() || DebugKeyClass->HasAnyClassFlags(CLASS_Abstract))
+            return Result(false, TEXT("The native Debug Key node is unavailable."));
+        Asset = Level->GetLevelScriptBlueprint(true);
+        if (Asset)
+        {
+            const FKey Key{FName(**KeyName)};
+            for (const auto* Graph : Graphs(*Asset))
+                for (const auto& Node : Graph->Nodes)
+                    if (Node && Node->IsA(DebugKeyClass) && *KeyField->ContainerPtrToValuePtr<FKey>(Node.Get()) == Key)
+                        return Result(false, TEXT("The Level Blueprint already binds this debug key."));
+        }
+    }
+    else
+    {
+        Asset = LoadBlueprint(Path);
+        if (!Asset) return Result(false, TEXT("Blueprint not found."));
+    }
     FScopedTransaction Transaction(NSLOCTEXT("WoolooBlueprint", "Edit", "Edit Blueprint"));
     const auto Fail = [&](const FString& Error) { Transaction.Cancel(); return Result(false, Error); };
+    if (Level && !Asset)
+    {
+        Level->Modify();
+        Asset = Level->GetLevelScriptBlueprint(false);
+        if (!Asset) return Fail(TEXT("Could not create the persistent Level Blueprint."));
+    }
     Asset->Modify();
     FGuid ChangedId;
     FString Error;
@@ -286,9 +338,9 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
         auto* Node = Graph->Nodes.FindByPredicate([&](const auto& Value) { return Value && Value->NodeGuid == Edit.NodeId; });
         auto* Existing = Node ? Node->Get() : nullptr;
         Graph->Modify();
-        if (Edit.Operation == TEXT("AddNode"))
+        if (bLevelKey || Edit.Operation == TEXT("AddNode"))
         {
-            auto* Class = LoadClass<UEdGraphNode>(nullptr, *Edit.ClassPath);
+            auto* Class = bLevelKey ? DebugKeyClass : LoadClass<UEdGraphNode>(nullptr, *Edit.ClassPath);
             if (!Class || Class->HasAnyClassFlags(CLASS_Abstract) || Existing) return Fail(TEXT("Invalid node class or duplicate node GUID."));
             auto* Added = NewObject<UEdGraphNode>(Graph, Class, NAME_None, RF_Transactional);
             Added->CreateNewGuid();
@@ -304,7 +356,7 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
             // InputBlueprintNodes keeps the debug key node private. Its spawner assigns the
             // read-only FKey before pin allocation. Keep this exception local to new nodes.
             auto Properties = Edit.Properties;
-            if (Class->GetPathName() == TEXT("/Script/InputBlueprintNodes.K2Node_InputDebugKey"))
+            if (Class->GetPathName() == DebugKeyClassPath)
             {
                 FString KeyName;
                 const auto* Field = FindFProperty<FStructProperty>(Class, TEXT("InputKey"));
@@ -312,7 +364,7 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
                     !Properties.RemoveAndCopyValue(TEXT("InputKey"), KeyName))
                     return Fail(TEXT("A Debug Key event requires an InputKey name."));
                 const FKey Key{FName(*KeyName)};
-                if (!Key.IsValid() || Key == EKeys::AnyKey || !Key.IsBindableInBlueprints())
+                if (!IsConcreteDebugKey(Key))
                     return Fail(TEXT("InputKey must name a concrete Blueprint-bindable key."));
                 *Field->ContainerPtrToValuePtr<FKey>(Added) = Key;
             }
@@ -436,7 +488,7 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
         }
         Graph->NotifyGraphChanged();
     }
-    if (Edit.Operation == TEXT("AddNode") || Edit.Operation == TEXT("RemoveNode")
+    if (bLevelKey || Edit.Operation == TEXT("AddNode") || Edit.Operation == TEXT("RemoveNode")
         || Edit.Operation == TEXT("RemoveFunction") || Edit.Operation == TEXT("RemoveInterface")
         || Edit.Operation == TEXT("RemoveVariable") || Edit.Operation == TEXT("SetNodeProperties"))
         FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Asset);

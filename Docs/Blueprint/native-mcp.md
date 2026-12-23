@@ -24,9 +24,36 @@ server discovery. Tool definitions must be inspected before invocation.
 - SaveBlueprint: save only the requested package, with no source-control action.
 
 Writes reject PIE, engine content and paths outside a narrow caller-supplied
-content directory. Edit, describe, compile and save target existing Blueprint
-assets. This is not a general UObject property editor and does not implement C++
-compilation.
+content directory. Ordinary edits, describe, compile and save target existing
+Blueprint assets. The level operation below targets the active map.
+
+## Adding a Debug Key to a Level Blueprint
+
+Use `EditBlueprint` with the persistent map's exact package name. The stock
+Blueprint tools can edit an existing level script but do not create a missing
+one or spawn the native Debug Key event.
+
+```json
+{
+  "assetPath": "/Game/Examples/Maps/L_Sample",
+  "allowedPackageRoot": "/Game/Examples/Maps",
+  "edit": {
+    "operation": "AddLevelDebugKey",
+    "graphName": "EventGraph",
+    "properties": { "InputKey": "One" },
+    "x": 0,
+    "y": 320
+  }
+}
+```
+
+The map must already be open in the editor. Only the persistent level is
+eligible. Leave class and function paths empty. The operation checks the key
+before creating a missing level script and rejects repeated bindings, including
+modified bindings of the same key. Success returns the event's node GUID in
+`nodeId`. The map owns the edit. Use the engine's Blueprint tools on the level
+script to wire the Pressed pin and compile, then save the current level explicitly.
+This operation does not start play, save packages or perform an explicit compile.
 
 ## Creating an animation Blueprint template
 
