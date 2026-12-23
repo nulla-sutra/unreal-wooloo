@@ -2,10 +2,17 @@
 #include "WoolooAssets/Assets/AssetService.h"
 #include "WoolooAssets/Assets/GameplayEffectService.h"
 #include "WoolooAssets/Assets/ImportService.h"
+#include "WoolooAssets/Assets/LevelStreamingService.h"
 #include "WoolooAssets/Assets/PreviewService.h"
 #include "WoolooAssets/Assets/InspectionService.h"
 #include "WoolooAssets/Assets/AnimationInspectionService.h"
 #include "WoolooAssets/Assets/ReimportService.h"
+
+FString UWoolooAssetToolset::SetAlwaysLoadedSublevel(const FString& PersistentMap,
+    const FString& Sublevel, const FString& AllowedPackageRoot, bool bPresent)
+{
+    return Wooloo::Assets::SetAlwaysLoadedSublevel(PersistentMap, Sublevel, AllowedPackageRoot, bPresent);
+}
 
 FWoolooImportResult UWoolooAssetToolset::ImportAsset(const FString& SourceFilename,
     const FString& DestinationPackage, EWoolooImportKind Kind, const FString& AllowedPackageRoot,

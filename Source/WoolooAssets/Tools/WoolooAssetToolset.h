@@ -10,6 +10,12 @@ class WOOLOOASSETS_API UWoolooAssetToolset : public UToolsetDefinition
     GENERATED_BODY()
 
 public:
+    /** Attach or detach one saved Always Loaded sublevel in the current editor map.
+     * Only the persistent map is edited. Returns JSON and never saves or deletes packages. */
+    UFUNCTION(BlueprintCallable, meta=(AICallable, AIAccessMode="Write"), Category="Assets")
+    static FString SetAlwaysLoadedSublevel(const FString& PersistentMap, const FString& Sublevel,
+        const FString& AllowedPackageRoot, bool bPresent);
+
     /** Import one new FBX mesh/animation or PNG/JPG/TGA texture through native factories.
      * Saves only this operation's new assets. No overwrite or physics generation.
      * Existing Skeletons are isolated during import and may not acquire bones or a new reference pose.

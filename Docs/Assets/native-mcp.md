@@ -1,5 +1,23 @@
 # Native asset migration tools
 
+## Always Loaded sublevels
+
+`WoolooAssets.WoolooAssetToolset.SetAlwaysLoadedSublevel(PersistentMap, Sublevel, AllowedPackageRoot, bPresent)`
+edits one traditional streaming entry in the current editor world. For example,
+`("/Game/Menu/L_Menu", "/Game/Scenes/L_Sky", "/Game/Menu", true)` attaches
+the saved sky map at identity and restores the previous editing level.
+Only the persistent map must be under the writable root. Use long package names.
+Pass `false` to detach the same sublevel. This unloads the level, can clear
+selection and undo history, and switches editing to the persistent level if
+the detached level was current. The tool refuses dirty child or external
+packages on removal, PIE, partitioned parents and conflicting streaming types.
+
+The returned JSON contains `success`, `changed`, `persistent_map`, `sublevel`,
+`requested_present` and `message`. An already satisfied request succeeds with
+`changed=false`. A native failure can leave a changed entry. Inspect the map
+before retrying. No packages are saved or deleted. Save the parent explicitly
+with `EditorToolset.LevelToolset.SaveCurrentLevel` after checking the result.
+
 ## Import, preview and inspection
 
 `WoolooAssets.WoolooAssetToolset` also provides the following production tools.
