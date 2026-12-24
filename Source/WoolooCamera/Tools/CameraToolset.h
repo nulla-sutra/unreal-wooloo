@@ -4,6 +4,28 @@
 #include "ToolsetRegistry/ToolsetDefinition.h"
 #include "CameraToolset.generated.h"
 
+/** One leaf to insert into an existing Sequence. Property values use native ImportText syntax. */
+USTRUCT(BlueprintType)
+struct WOOLOOCAMERA_API FWoolooCameraNodeSpec
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera")
+    FString ClassPath;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera")
+    TMap<FString, FString> Properties;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera")
+    int32 X = 0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera")
+    int32 Y = 0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera")
+    FString Comment;
+};
+
 UCLASS(BlueprintType, Hidden)
 class WOOLOOCAMERA_API UWoolooCameraToolset : public UToolsetDefinition
 {
@@ -36,4 +58,16 @@ public:
     static FString ReplaceCameraRigNode(const FString& AssetPath, const FString& AllowedPackageRoot,
         const FString& NodePath, const FString& NewNodeClassPath,
         const TMap<FString, FString>& Properties, const FString& NodeComment);
+
+    /** Preview or apply a Camera Rig Sequence insertion and/or interface parameter removal.
+     * Pass the exact package name and a containing content folder. InsertBeforeNodePath is relative
+     * to the Rig. Leave it empty with no Nodes for parameter-only edits, also supported on Camera assets.
+     * Removal includes matching parameter getters and their links. Preview lists current graph and parameters.
+     * Apply with PIE stopped and the asset editor closed. Empty edits with Apply rebuild the asset.
+     * Builds and returns JSON diagnostics without saving.
+     * A build failure leaves the edit unsaved for inspection or Undo. */
+    UFUNCTION(BlueprintCallable, meta=(AICallable), Category="Camera")
+    static FString EditCameraGraph(const FString& AssetPath, const FString& AllowedPackageRoot,
+        const FString& InsertBeforeNodePath, const TArray<FWoolooCameraNodeSpec>& Nodes,
+        const TArray<FString>& RemoveParameters, bool bApply = false);
 };

@@ -20,3 +20,10 @@ FString UWoolooCameraToolset::ReplaceCameraRigNode(const FString& AssetPath, con
     return Wooloo::Camera::ReplaceRigNode(AssetPath, AllowedPackageRoot, NodePath,
         NewNodeClassPath, Properties, NodeComment);
 }
+
+FString UWoolooCameraToolset::EditCameraGraph(const FString& AssetPath, const FString& AllowedPackageRoot,
+    const FString& InsertBeforeNodePath, const TArray<FWoolooCameraNodeSpec>& Nodes,
+    const TArray<FString>& RemoveParameters, bool bApply)
+{
+    return Wooloo::Camera::EditGraph(AssetPath, AllowedPackageRoot, InsertBeforeNodePath, Nodes, RemoveParameters, bApply);
+}

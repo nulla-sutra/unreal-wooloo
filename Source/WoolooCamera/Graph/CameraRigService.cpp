@@ -1,9 +1,11 @@
 #include "WoolooCamera/Graph/CameraRigService.h"
+#include "WoolooCamera/Tools/CameraToolset.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Build/CameraBuildContext.h"
 #include "Core/CameraAsset.h"
 #include "Core/CameraNode.h"
+#include "Core/CameraObjectInterface.h"
 #include "Core/CameraRigAsset.h"
 #include "Core/ObjectTreeGraphRootObject.h"
 #include "CoreGlobals.h"
@@ -15,6 +17,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Misc/StringOutputDevice.h"
+#include "Nodes/Common/ArrayCameraNode.h"
 #include "Nodes/Utility/BlueprintCameraNode.h"
 #include "ScopedTransaction.h"
 #include "Serialization/JsonSerializer.h"
@@ -452,5 +455,238 @@ FString ReplaceRigNode(const FString& AssetPath, const FString& AllowedPackageRo
     Rig->MarkPackageDirty();
     return Result(AssetPath, NodePath, NewNode->GetPathName(Rig), true, Rig->GetOutermost()->IsDirty(),
         TEXT("Replaced the leaf node. The Rig is unsaved and needs a build; inspect it before separately building or saving."));
+}
+
+namespace
+{
+TArray<FString> InterfaceNames(const UCameraRigAsset* Rig, const UCameraAsset* Camera)
+{
+    TArray<FString> Names;
+    const auto Append = [&Names](const auto& Parameters)
+    {
+        for (const auto& Parameter : Parameters)
+            if (Parameter) Names.Add(Parameter->InterfaceParameterName);
+    };
+    if (Rig)
+    {
+        Append(Rig->Interface.BlendableParameters);
+        Append(Rig->Interface.DataParameters);
+    }
+    else if (Camera) Append(Camera->Interface.Parameters);
+    return Names;
+}
+
+void DescribeRig(UCameraRigAsset& Rig, FJsonObject& ResultData)
+{
+    TSet<UObject*> Objects;
+    static_cast<IObjectTreeGraphRootObject&>(Rig).GetConnectableObjects(UCameraRigAsset::NodeTreeGraphName, Objects);
+    TArray<TSharedPtr<FJsonValue>> Nodes;
+    for (auto* Object : Objects)
+    {
+        const auto* Node = Cast<UCameraNode>(Object);
+        const auto* Getter = Cast<UCameraObjectInterfaceParameterGetter>(Object);
+        if (!Node && !Getter) continue;
+        auto Entry = MakeShared<FJsonObject>();
+        Entry->SetStringField(TEXT("path"), Object->GetPathName(&Rig));
+        Entry->SetStringField(TEXT("class"), Object->GetClass()->GetPathName());
+        const auto Position = Node ? Node->GraphNodePos : Getter->GraphNodePos;
+        Entry->SetNumberField(TEXT("x"), Position.X);
+        Entry->SetNumberField(TEXT("y"), Position.Y);
+        if (Node)
+        {
+            Entry->SetStringField(TEXT("comment"), Node->GraphNodeComment);
+            Entry->SetBoolField(TEXT("enabled"), Node->bIsEnabled);
+        }
+        if (const auto* Sequence = Cast<UArrayCameraNode>(Object))
+        {
+            TArray<TSharedPtr<FJsonValue>> Children;
+            for (const auto& Child : Sequence->Children)
+                Children.Add(MakeShared<FJsonValueString>(Child ? Child->GetPathName(&Rig) : FString()));
+            Entry->SetArrayField(TEXT("children"), MoveTemp(Children));
+        }
+        Nodes.Add(MakeShared<FJsonValueObject>(Entry));
+    }
+    ResultData.SetArrayField(TEXT("nodes"), Nodes);
+    ResultData.SetNumberField(TEXT("connections"), Rig.Connections.Connections.Num());
+}
+
+void RemoveRigParameters(UCameraRigAsset& Rig, const TArray<FString>& Names, const TSet<UObject*>& Registered)
+{
+    TSet<FGuid> Removed;
+    const auto Matches = [&](const auto& Parameter)
+    {
+        if (!Parameter || !Names.Contains(Parameter->InterfaceParameterName)) return false;
+        Removed.Add(Parameter->GetGuid());
+        return true;
+    };
+    Rig.Interface.BlendableParameters.RemoveAll(Matches);
+    Rig.Interface.DataParameters.RemoveAll(Matches);
+
+    // A parameter can have multiple getter nodes, including disconnected ones.
+    const auto IsRemovedGetter = [&Removed](const UObject* Object)
+    {
+        const auto* Getter = Cast<UCameraObjectInterfaceParameterGetter>(Object);
+        return Getter && Removed.Contains(Getter->ParameterGuid);
+    };
+    Rig.Connections.Connections.RemoveAll([&](const FCameraObjectConnection& Link)
+    {
+        return IsRemovedGetter(Link.Source) || IsRemovedGetter(Link.Target);
+    });
+    auto& Graph = static_cast<IObjectTreeGraphRootObject&>(Rig);
+    for (auto* Object : Registered)
+        if (IsRemovedGetter(Object)) Graph.RemoveConnectableObject(UCameraRigAsset::NodeTreeGraphName, Object);
+    static_cast<UBaseCameraObject&>(Rig).EventHandlers.Notify(&UE::Cameras::ICameraObjectEventHandler::OnCameraObjectInterfaceChanged);
+}
+}
+
+FString EditGraph(const FString& AssetPath, const FString& AllowedPackageRoot,
+    const FString& InsertBeforeNodePath, const TArray<FWoolooCameraNodeSpec>& Nodes,
+    const TArray<FString>& RemoveParameters, bool bApply)
+{
+    UObject* Asset = nullptr;
+    UCameraRigAsset* Rig = nullptr;
+    UCameraAsset* Camera = nullptr;
+    const auto Finish = [&](const FString& Message, bool bSuccess = false, bool bApplied = false)
+    {
+        auto Data = MakeShared<FJsonObject>();
+        Data->SetBoolField(TEXT("success"), bSuccess);
+        Data->SetBoolField(TEXT("applied"), bApplied);
+        Data->SetStringField(TEXT("asset_path"), AssetPath);
+        Data->SetStringField(TEXT("message"), Message);
+        Data->SetBoolField(TEXT("dirty"), Asset && Asset->GetOutermost()->IsDirty());
+        TArray<TSharedPtr<FJsonValue>> Parameters;
+        for (const auto& Name : InterfaceNames(Rig, Camera))
+            Parameters.Add(MakeShared<FJsonValueString>(Name));
+        Data->SetArrayField(TEXT("parameters"), MoveTemp(Parameters));
+        if (Rig) DescribeRig(*Rig, *Data);
+        FString Json;
+        FJsonSerializer::Serialize(Data, TJsonWriterFactory<>::Create(&Json));
+        return Json;
+    };
+    if (!IsInGameThread() || !GEditor || GEditor->PlayWorld || GIsTransacting || GEditor->IsTransactionActive()
+        || (bApply && !GEditor->CanTransact()))
+        return Finish(TEXT("Requires an idle editor, stopped PIE and Undo support for edits."));
+    if (!InScope(AssetPath, AllowedPackageRoot))
+        return Finish(TEXT("Expected an existing package in the permitted content folder."));
+
+    const auto ObjectPath = AssetPath + TEXT(".") + FPackageName::GetShortName(AssetPath);
+    Asset = FindObject<UObject>(nullptr, *ObjectPath);
+    if (!Asset)
+    {
+        const auto Data = FAssetRegistryModule::GetRegistry().GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
+        if (!Data.IsValid() || Data.IsRedirector()) return Finish(TEXT("Asset not found or is a redirector."));
+        Asset = Data.GetAsset();
+    }
+    if (!Asset || Asset->GetPathName() != ObjectPath || Asset->HasAnyFlags(RF_Transient | RF_ClassDefaultObject | RF_ArchetypeObject))
+        return Finish(TEXT("Expected an exact camera asset path."));
+    Rig = Cast<UCameraRigAsset>(Asset);
+    Camera = Cast<UCameraAsset>(Asset);
+    if (!Rig && !Camera) return Finish(TEXT("Only Camera Rig and Camera assets are supported."));
+    auto* Editors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+    if (bApply && (!Editors || Editors->FindEditorForAsset(Asset, false)))
+        return Finish(TEXT("Close the asset editor before editing its graph."));
+
+    auto Names = InterfaceNames(Rig, Camera);
+    for (const auto& Name : RemoveParameters)
+        if (Name.IsEmpty() || Names.Remove(Name) != 1)
+            return Finish(TEXT("Missing or ambiguous interface parameter: ") + Name);
+    if (Nodes.IsEmpty() != InsertBeforeNodePath.IsEmpty() || (!Rig && !Nodes.IsEmpty()))
+        return Finish(TEXT("Insertion requires a Rig, an exact Sequence child path and at least one node."));
+    if (!bApply && Nodes.IsEmpty() && RemoveParameters.IsEmpty())
+        return Finish(TEXT("No edits requested."), true);
+
+    TSet<UObject*> Registered;
+    UArrayCameraNode* Sequence = nullptr;
+    int32 Index = INDEX_NONE;
+    if (Rig)
+    {
+        static_cast<IObjectTreeGraphRootObject*>(Rig)->GetConnectableObjects(UCameraRigAsset::NodeTreeGraphName, Registered);
+        for (auto* Object : Registered)
+        {
+            if (!Object || (Object != Rig && !Object->IsIn(Rig)))
+                return Finish(TEXT("Unexpected graph object ownership."));
+            auto* Candidate = Cast<UArrayCameraNode>(Object);
+            if (!Candidate || Nodes.IsEmpty()) continue;
+            for (int32 Slot = 0; Slot < Candidate->Children.Num(); ++Slot)
+            {
+                const auto* Child = Candidate->Children[Slot].Get();
+                if (!Child || Child->GetPathName(Rig) != InsertBeforeNodePath) continue;
+                if (Sequence || !Registered.Contains(Child))
+                    return Finish(TEXT("Expected a unique, registered Sequence child."));
+                Sequence = Candidate;
+                Index = Slot;
+            }
+        }
+    }
+    if (!Nodes.IsEmpty() && !Sequence) return Finish(TEXT("Sequence child not found."));
+
+    // Import into temporary objects first. Invalid fields must not leave a partially edited graph.
+    TArray<TStrongObjectPtr<UCameraNode>> Templates;
+    for (const auto& Spec : Nodes)
+    {
+        if (Spec.ClassPath.Len() >= NAME_SIZE || !FPackageName::IsValidObjectPath(Spec.ClassPath))
+            return Finish(TEXT("Expected a CameraNode class path."));
+        auto* Class = LoadClass<UCameraNode>(nullptr, *Spec.ClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+        if (!Class || Class->GetPathName() != Spec.ClassPath || !Rig->IsA(Class->ClassWithin)
+            || !GetTransientPackage()->IsA(Class->ClassWithin)
+            || Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists | CLASS_Transient))
+            return Finish(TEXT("Unsupported CameraNode class: ") + Spec.ClassPath);
+        auto& Template = Templates.Emplace_GetRef(NewObject<UCameraNode>(GetTransientPackage(), Class, NAME_None, RF_Transient));
+        FString Error;
+        TArray<FProperty*> Fields;
+        if (!StageProperties(*Template, Spec.Properties, Fields, Error)) return Finish(Error);
+        if (HasChildren(*Template)) return Finish(TEXT("Only leaf nodes can be inserted."));
+        for (TPropertyValueIterator<FObjectPropertyBase> It(Class, Template.Get()); It; ++It)
+        {
+            const auto* Reference = It->Key->GetObjectPropertyValue(It->Value);
+            if (Reference && (Reference == Rig || Reference->IsIn(Rig) || Reference->IsA<UCameraNode>()))
+                return Finish(TEXT("New nodes cannot reference existing graph objects."));
+        }
+    }
+    if (!bApply) return Finish(TEXT("Validated. No edits applied."), true);
+
+    const FScopedTransaction Transaction(NSLOCTEXT("WoolooCamera", "EditGraph", "Edit camera graph"));
+    Asset->SetFlags(RF_Transactional);
+    Asset->Modify();
+    if (Sequence)
+    {
+        Sequence->SetFlags(RF_Transactional);
+        Sequence->Modify();
+        for (int32 I = 0; I < Templates.Num(); ++I)
+        {
+            auto* Node = NewObject<UCameraNode>(Rig, Templates[I]->GetClass(), NAME_None, RF_Transactional, Templates[I].Get());
+            Node->GraphNodePos = FIntVector2(Nodes[I].X, Nodes[I].Y);
+            Node->GraphNodeComment = Nodes[I].Comment;
+            Sequence->Children.Insert(Node, Index + I);
+            static_cast<IObjectTreeGraphRootObject*>(Rig)->AddConnectableObject(UCameraRigAsset::NodeTreeGraphName, Node);
+        }
+        Sequence->PostEditChange();
+    }
+    if (Rig && !RemoveParameters.IsEmpty()) RemoveRigParameters(*Rig, RemoveParameters, Registered);
+    if (Camera && !RemoveParameters.IsEmpty())
+    {
+        Camera->Interface.Parameters.RemoveAll([&](const auto& Parameter)
+        {
+            return Parameter && RemoveParameters.Contains(Parameter->InterfaceParameterName);
+        });
+        Camera->EventHandlers.Notify(&UE::Cameras::ICameraAssetEventHandler::OnCameraAssetInterfaceChanged);
+    }
+    Asset->MarkPackageDirty();
+    UE::Cameras::FCameraBuildLog Log;
+    UE::Cameras::FCameraBuildContext Context(Log, UE::Cameras::ECameraBuildReason::UserAction);
+    if (Rig)
+    {
+        // Editor builds keep a superset of the required allocations. Rebuild from the current
+        // graph so removed parameters don't retain variable slots until the next cook.
+        Rig->AllocationInfo = {};
+        Rig->BuildCameraRig(Context);
+    }
+    else
+    {
+        Camera->BuildCamera(Context);
+    }
+    FString Message = Log.HasErrors() ? TEXT("Build failed. Inspect or undo the unsaved edit.") : TEXT("Built. Unsaved.");
+    for (const auto& Entry : Log.GetMessages()) Message += TEXT("\n") + Entry.ToString();
+    return Finish(Message, !Log.HasErrors(), true);
 }
 }

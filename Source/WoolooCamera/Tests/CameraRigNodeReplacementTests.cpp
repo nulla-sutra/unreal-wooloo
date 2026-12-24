@@ -2,6 +2,7 @@
 
 #include "WoolooCamera/Tools/CameraToolset.h"
 
+#include "Core/CameraObjectInterface.h"
 #include "Core/CameraRigAsset.h"
 #include "Core/ObjectTreeGraphComment.h"
 #include "Core/ObjectTreeGraphRootObject.h"
@@ -11,7 +12,9 @@
 #include "Misc/PackageName.h"
 #include "Nodes/Common/ArrayCameraNode.h"
 #include "Nodes/Common/ClippingPlanesCameraNode.h"
+#include "Nodes/Common/DampenPositionCameraNode.h"
 #include "Nodes/Common/FieldOfViewCameraNode.h"
+#include "Nodes/Common/SetLocationCameraNode.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
@@ -279,6 +282,102 @@ bool FWoolooCameraBoundNodeReplacementTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Unsupported reflected reference prevents replacement"), Succeeded(Fixture.Replace(Old)));
     TestTrue(TEXT("Root remains intact"), Fixture.Rig->RootNode == Old);
     TestFalse(TEXT("Reference refusal leaves package clean"), Fixture.Rig->GetOutermost()->IsDirty());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWoolooCameraGraphEditTest,
+    "Wooloo.Camera.EditCameraGraph.PreflightInsertAndRemoveParameter",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FWoolooCameraGraphEditTest::RunTest(const FString& Parameters)
+{
+    FRigFixture Fixture;
+    auto* Rig = Fixture.Rig.Get();
+    auto* Sequence = Fixture.Add<UArrayCameraNode>(TEXT("Sequence"));
+    auto* Before = Fixture.Add<UFieldOfViewCameraNode>(TEXT("Before"));
+    auto* Target = Fixture.Add<UFieldOfViewCameraNode>(TEXT("Target"));
+    Rig->RootNode = Sequence;
+    Sequence->Children = { Before, Target };
+    const auto Bind = [&](const TCHAR* Name, UFieldOfViewCameraNode* Node)
+    {
+        auto* Parameter = NewObject<UCameraObjectInterfaceBlendableParameter>(Rig, NAME_None, RF_Transactional);
+        Parameter->InterfaceParameterName = Name;
+        Parameter->VariableType = ECameraVariableType::Float;
+        Rig->Interface.BlendableParameters.Add(Parameter);
+        auto* Getter = Fixture.Add<UCameraObjectInterfaceParameterGetter>(Name);
+        Getter->ParameterGuid = Parameter->GetGuid();
+        Rig->Connections.Add(Getter, NAME_None, Node, TEXT("FieldOfView"));
+        return Getter;
+    };
+    auto* Retained = Bind(TEXT("Retained"), Before);
+    auto* Removed = Bind(TEXT("Obsolete"), Target);
+    Rig->BuildCameraRig();
+    if (!TestTrue(TEXT("Both parameters drive their targets before editing"),
+        Rig->BuildStatus == ECameraBuildStatus::Clean && Before->FieldOfView.HasOverride()
+        && Target->FieldOfView.HasOverride())) return false;
+    Fixture.Clean();
+
+    const TArray<FWoolooCameraNodeSpec> Nodes = {
+        { .ClassPath = USetLocationCameraNode::StaticClass()->GetPathName(), .Properties = {},
+          .X = 320, .Y = 64, .Comment = TEXT("Pivot") },
+        { .ClassPath = UDampenPositionCameraNode::StaticClass()->GetPathName(),
+          .Properties = {{TEXT("DampenSpace"), TEXT("World")}, {TEXT("ForwardDampingFactor"), TEXT("(Value=24)")}},
+          .X = 640, .Y = 64, .Comment = TEXT("Damping") }
+    };
+    const auto Edit = [&](const TArray<FWoolooCameraNodeSpec>& Specs, bool bApply)
+    {
+        const auto Json = UWoolooCameraToolset::EditCameraGraph(Rig->GetOutermost()->GetName(), Fixture.Root,
+            Target->GetPathName(Rig), Specs, {TEXT("Obsolete")}, bApply);
+        TSharedPtr<FJsonObject> Data;
+        FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Data);
+        return Data;
+    };
+    const auto OriginalRegistrationCount = Fixture.Registered().Num();
+    const auto CheckUnchanged = [&]()
+    {
+        TestFalse(TEXT("Package remains clean"), Rig->GetOutermost()->IsDirty());
+        const auto Registered = Fixture.Registered();
+        TestEqual(TEXT("No extra graph objects are registered"), Registered.Num(), OriginalRegistrationCount);
+        TestTrue(TEXT("Execution order is untouched"), Sequence->Children.Num() == 2
+            && Sequence->Children[0] == Before && Sequence->Children[1] == Target);
+        TestTrue(TEXT("Parameter, getter and connection are intact"), Rig->Interface.HasBlendableParameter(TEXT("Obsolete"))
+            && Registered.Contains(Removed) && Rig->Connections.FindBySource(Removed)
+            && Target->FieldOfView.HasOverride());
+    };
+
+    const auto Preview = Edit(Nodes, false);
+    TestTrue(TEXT("Preflight succeeds without applying"), Succeeded(Preview) && !Preview->GetBoolField(TEXT("applied")));
+    CheckUnchanged();
+    auto Invalid = Nodes;
+    Invalid[1].Properties.Add(TEXT("MissingProperty"), TEXT("1"));
+    const auto Rejected = Edit(Invalid, true);
+    TestTrue(TEXT("An invalid second node rejects the entire edit"), Rejected.IsValid() && !Succeeded(Rejected));
+    CheckUnchanged();
+
+    const auto Applied = Edit(Nodes, true);
+    if (!TestTrue(TEXT("The valid edit is applied"), Succeeded(Applied) && Applied->GetBoolField(TEXT("applied")))) return false;
+    if (!TestEqual(TEXT("Both nodes were inserted"), Sequence->Children.Num(), 4)) return false;
+    auto* Pivot = Cast<USetLocationCameraNode>(Sequence->Children[1]);
+    auto* Damping = Cast<UDampenPositionCameraNode>(Sequence->Children[2]);
+    if (!TestTrue(TEXT("Insertion precedes the target and preserves its neighbors"), Pivot && Damping
+        && Rig->RootNode == Sequence && Sequence->Children[0] == Before && Sequence->Children[3] == Target)) return false;
+    TestTrue(TEXT("Graph layout and comments are applied"), Pivot->GraphNodePos == FIntVector2(320, 64)
+        && Pivot->GraphNodeComment == TEXT("Pivot") && Damping->GraphNodePos == FIntVector2(640, 64)
+        && Damping->GraphNodeComment == TEXT("Damping"));
+    TestTrue(TEXT("Damping uses the requested settings"), Damping->DampenSpace == ECameraNodeSpace::World
+        && Damping->ForwardDampingFactor.Value == 24.f);
+    const auto Registered = Fixture.Registered();
+    TestTrue(TEXT("Registration reflects the edit"), Registered.Contains(Pivot) && Registered.Contains(Damping)
+        && Registered.Contains(Retained) && !Registered.Contains(Removed));
+    TestTrue(TEXT("Only the requested parameter and its binding were removed"),
+        Rig->Interface.BlendableParameters.Num() == 1 && Rig->Interface.HasBlendableParameter(TEXT("Retained"))
+        && Rig->Connections.Connections.Num() == 1 && Rig->Connections.FindBySource(Retained));
+    TestTrue(TEXT("The native build refreshed both overrides"), Rig->BuildStatus == ECameraBuildStatus::Clean
+        && Before->FieldOfView.HasOverride() && !Target->FieldOfView.HasOverride());
+    TestEqual(TEXT("Only the retained variable needs a table slot"),
+        Rig->AllocationInfo.VariableTableInfo.VariableDefinitions.Num(), 1);
+    TestTrue(TEXT("The edit is unsaved"), Rig->GetOutermost()->IsDirty()
+        && !FPackageName::DoesPackageExist(Rig->GetOutermost()->GetName()));
     return true;
 }
 
