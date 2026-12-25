@@ -4,6 +4,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Components/ActorComponent.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "EdGraph/EdGraph.h"
@@ -25,6 +26,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "KismetCompiler.h"
+#include "Misc/ITransaction.h"
 #include "Misc/StringOutputDevice.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -34,6 +36,7 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UObject/Interface.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
 namespace Wooloo::Blueprint
@@ -58,6 +61,77 @@ bool InScope(const FString& Path, FString Root)
 }
 UBlueprint* LoadBlueprint(const FString& Path)
 { return FPackageName::IsValidLongPackageName(Path) ? LoadObject<UBlueprint>(nullptr, *Path) : nullptr; }
+
+// Inline objects created by property editors can start with no transaction or template flags.
+// Record only the bits added here, so undo preserves any flags already on the object.
+class FTemplateFlagChange final : public FCommandChange
+{
+public:
+    explicit FTemplateFlagChange(EObjectFlags InAdded) : Added(InAdded) {}
+    void Apply(UObject* Object) override { Object->SetFlags(Added); }
+    void Revert(UObject* Object) override { Object->ClearFlags(Added); }
+    FString ToString() const override { return TEXT("Prepare instanced template"); }
+
+private:
+    EObjectFlags Added;
+};
+
+FWoolooBlueprintResult PrepareInstancedTemplates(UBlueprint& Asset, const FString& Path,
+    const FWoolooBlueprintEdit& Edit)
+{
+    if (GEditor && GEditor->IsPlaySessionInProgress()) return Result(false, TEXT("Stop PIE before editing templates."));
+    auto* Class = Cast<UBlueprintGeneratedClass>(Asset.GeneratedClass.Get());
+    if (!IsValid(Class) || Class->ClassGeneratedBy != &Asset || Class->GetPackage() != Asset.GetPackage()
+        || Asset.GetPackage()->GetName() != Path || Class->HasAnyFlags(RF_Transient))
+        return Result(false, TEXT("Expected the Blueprint's own generated class."));
+
+    auto Name = Edit.Value;
+    if (!Name.RemoveFromStart(Class->GetPathName() + TEXT(":"), ESearchCase::CaseSensitive)
+        || Name.IsEmpty() || Name.Len() >= NAME_SIZE)
+        return Result(false, TEXT("Value must specify a direct component template path on the generated class."));
+    auto* Component = FindObjectFast<UActorComponent>(Class, FName(*Name, FNAME_Find));
+    if (!IsValid(Component) || Component->GetOuter() != Class || Component->GetPackage() != Asset.GetPackage()
+        || Component->GetPathName() != Edit.Value || !Component->HasAnyFlags(RF_ArchetypeObject)
+        || Component->HasAnyFlags(RF_Transient | RF_ClassDefaultObject))
+        return Result(false, TEXT("A persistent component template owned by this Blueprint is required."));
+
+    const auto* Array = FindFProperty<FArrayProperty>(Component->GetClass(), Edit.VariableName);
+    const auto* Inner = Array ? CastField<FObjectProperty>(Array->Inner) : nullptr;
+    if (!Inner || !Inner->HasAnyPropertyFlags(CPF_InstancedReference) || !Array->HasAnyPropertyFlags(CPF_Edit)
+        || Array->HasAnyPropertyFlags(CPF_EditConst | CPF_DisableEditOnTemplate | CPF_Transient))
+        return Result(false, TEXT("VariableName must name an editable Instanced object array."));
+
+    constexpr auto Required = RF_Public | RF_ArchetypeObject;
+    FScriptArrayHelper Items(Array, Array->ContainerPtrToValuePtr<void>(Component));
+    const int32 Count = Items.Num();
+    TArray<UObject*> Pending;
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        auto* Object = Inner->GetObjectPropertyValue(Items.GetRawPtr(Index));
+        if (!IsValid(Object) || Object->GetOuter() != Component || Object->GetPackage() != Asset.GetPackage()
+            || !Object->IsA(Inner->PropertyClass) || Object->HasAnyFlags(RF_Transient | RF_ClassDefaultObject))
+            return Result(false, FString::Printf(TEXT("Element %d must be a persistent direct child of the component."), Index));
+        if (!Object->HasAllFlags(Required)) Pending.AddUnique(Object);
+    }
+
+    if (!Pending.IsEmpty())
+    {
+        const FScopedTransaction Transaction(NSLOCTEXT("WoolooBlueprint", "PrepareTemplates", "Prepare instanced templates"));
+        Asset.Modify();
+        Component->Modify();
+        for (auto* Object : Pending)
+        {
+            const auto Added = Required & ~Object->GetFlags();
+            if (GUndo) GUndo->StoreUndo(Object, MakeUnique<FTemplateFlagChange>(Added));
+            Object->SetFlags(Added);
+        }
+        FBlueprintEditorUtils::MarkBlueprintAsModified(&Asset);
+        Asset.MarkPackageDirty();
+    }
+    auto Out = Result(true, TEXT("Validated instanced templates in memory. Compile and save explicitly."));
+    Out.Json = FString::Printf(TEXT("{\"count\":%d,\"modified\":%d}"), Count, Pending.Num());
+    return Out;
+}
 
 constexpr auto DebugKeyClassPath = TEXT("/Script/InputBlueprintNodes.K2Node_InputDebugKey");
 
@@ -288,6 +362,7 @@ FWoolooBlueprintResult Edit(const FString& Path, const FString& Root, const FWoo
     {
         Asset = LoadBlueprint(Path);
         if (!Asset) return Result(false, TEXT("Blueprint not found."));
+        if (Edit.Operation == TEXT("PrepareInstancedTemplates")) return PrepareInstancedTemplates(*Asset, Path, Edit);
     }
     FScopedTransaction Transaction(NSLOCTEXT("WoolooBlueprint", "Edit", "Edit Blueprint"));
     const auto Fail = [&](const FString& Error) { Transaction.Cancel(); return Result(false, Error); };

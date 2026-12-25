@@ -18,7 +18,8 @@ struct WOOLOOBLUEPRINT_API FWoolooBlueprintEdit
 {
     GENERATED_BODY()
     /** AddNode, RemoveNode, ConnectPins, DisconnectPins, SetPinDefault, MoveNode, SetComment,
-     * SetNodeProperties, SetClassDefaults, RemoveInterface, RemoveFunction, RemoveVariable. */
+     * SetNodeProperties, SetClassDefaults, RemoveInterface, RemoveFunction, RemoveVariable,
+     * PrepareInstancedTemplates (Value = full component template path, VariableName = instanced array). */
     UPROPERTY(BlueprintReadWrite, Category="Blueprint") FString Operation;
     UPROPERTY(BlueprintReadWrite, Category="Blueprint") FName GraphName = TEXT("EventGraph");
     UPROPERTY(BlueprintReadWrite, Category="Blueprint") FGuid NodeId;

@@ -752,34 +752,79 @@ namespace Wooloo::StateTree
             auto* Existing = State->Tasks.FindByPredicate([&](const auto& Node) { return Node.ID == Edit.NodeId; });
             if (!Existing && State->SingleTask.ID == Edit.NodeId) Existing = &State->SingleTask;
             const auto* OldTask = Existing ? Existing->Node.GetPtr<FStateTreeTaskBase>() : nullptr;
-            auto* Type = LoadObject<UScriptStruct>(nullptr, *Edit.TypePath);
-            if (!OldTask || !Type || !Type->IsChildOf(FStateTreeTaskBase::StaticStruct())
-                || Type == FStateTreeTaskBase::StaticStruct() || Type == FStateTreeTaskCommonBase::StaticStruct()
-                || Type->HasMetaData(TEXT("Hidden")) || (Data->Schema && !Data->Schema->IsStructAllowed(Type)))
-                return Fail(TEXT("An existing task and a native replacement allowed by the schema are required."));
+            if (!OldTask) return Fail(TEXT("Expected an existing task."));
 
             FStateTreeEditorNode Replacement;
-            Replacement.InitializeAs(State, Type);
+            auto* Type = LoadObject<UStruct>(nullptr, *Edit.TypePath);
+            if (auto* TaskClass = Cast<UClass>(Type))
+            {
+                if (!TaskClass->IsChildOf(UStateTreeTaskBlueprintBase::StaticClass())
+                    || TaskClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)
+                    || (Data->Schema && !Data->Schema->IsClassAllowed(TaskClass)))
+                    return Fail(TEXT("Expected a concrete StateTree task class allowed by the schema."));
+
+                FStateTreeBlueprintTaskWrapper Wrapper;
+                Wrapper.TaskClass = TaskClass;
+                Replacement.InitializeAs<FStateTreeBlueprintTaskWrapper>(State, MoveTemp(Wrapper));
+                auto* Target = Replacement.InstanceObject.Get();
+                if (!Target) return Fail(TEXT("Could not initialize replacement task instance."));
+
+                // Keep authored values without borrowing subobjects owned by the previous instance.
+                if (const auto* Source = Existing->InstanceObject.Get())
+                {
+                    for (TFieldIterator<FProperty> It(TaskClass); It; ++It)
+                    {
+                        const auto* Field = *It;
+                        const auto* From = Source->GetClass()->FindPropertyByName(Field->GetFName());
+                        constexpr auto Excluded = CPF_EditConst | CPF_Transient | CPF_InstancedReference
+                            | CPF_ContainsInstancedReference;
+                        if (!From || !From->SameType(Field) || From->ArrayDim != Field->ArrayDim
+                            || !From->HasAnyPropertyFlags(CPF_Edit) || !Field->HasAnyPropertyFlags(CPF_Edit)
+                            || From->HasAnyPropertyFlags(Excluded) || Field->HasAnyPropertyFlags(Excluded)) continue;
+                        if (const auto* Bool = CastField<FBoolProperty>(Field))
+                        {
+                            // Separate native declarations can place the same bitfield at different offsets.
+                            const auto* SourceBool = CastFieldChecked<FBoolProperty>(From);
+                            for (int32 Index = 0; Index < Field->ArrayDim; ++Index)
+                                Bool->SetPropertyValue_InContainer(Target, SourceBool->GetPropertyValue_InContainer(Source, Index), Index);
+                        }
+                        else
+                        {
+                            Field->CopyCompleteValue(Field->ContainerPtrToValuePtr<void>(Target),
+                                                     From->ContainerPtrToValuePtr<void>(Source));
+                        }
+                    }
+                }
+                if (!ImportInstance(Replacement, State, Edit.Properties, true, Error)) return Fail(Error);
+            }
+            else
+            {
+                auto* Struct = Cast<UScriptStruct>(Type);
+                if (!Struct || !Struct->IsChildOf(FStateTreeTaskBase::StaticStruct())
+                    || Struct == FStateTreeTaskBase::StaticStruct() || Struct == FStateTreeTaskCommonBase::StaticStruct()
+                    || Struct->HasMetaData(TEXT("Hidden")) || (Data->Schema && !Data->Schema->IsStructAllowed(Struct)))
+                    return Fail(TEXT("Expected a native replacement allowed by the schema."));
+                Replacement.InitializeAs(State, Struct);
+                // Import into the staged node so a bad property cannot replace the existing task.
+                for (const auto& [Name, Value] : Edit.Properties)
+                {
+                    auto* Property = Struct->FindPropertyByName(*Name);
+                    if (!Property || !Property->HasAnyPropertyFlags(CPF_Edit) || Property->HasAnyPropertyFlags(
+                        CPF_EditConst | CPF_Transient | CPF_InstancedReference | CPF_ContainsInstancedReference))
+                        return Fail(TEXT("Not an editable node property: ") + Name);
+                    FStringOutputDevice ImportErrors;
+                    const auto* Rest = Property->ImportText_Direct(*Value,
+                        Property->ContainerPtrToValuePtr<void>(Replacement.Node.GetMutableMemory()), State, PPF_None,
+                        &ImportErrors);
+                    if (!Rest || !FString(Rest).TrimStartAndEnd().IsEmpty() || !ImportErrors.IsEmpty())
+                        return Fail(TEXT("Import failed for ") + Name + TEXT(": ") + ImportErrors);
+                }
+            }
             Replacement.ID = Existing->ID;
             Replacement.SetNodeName(OldTask->Name);
             auto* NewTask = Replacement.Node.GetMutablePtr<FStateTreeTaskBase>();
             NewTask->bTaskEnabled = OldTask->bTaskEnabled;
             NewTask->bConsideredForCompletion = OldTask->bConsideredForCompletion;
-
-            // Import into the staged node so a bad property cannot replace the existing task.
-            for (const auto& [Name, Value] : Edit.Properties)
-            {
-                auto* Property = Type->FindPropertyByName(*Name);
-                if (!Property || !Property->HasAnyPropertyFlags(CPF_Edit) || Property->HasAnyPropertyFlags(
-                    CPF_EditConst | CPF_Transient | CPF_InstancedReference | CPF_ContainsInstancedReference))
-                    return Fail(TEXT("Not an editable node property: ") + Name);
-                FStringOutputDevice ImportErrors;
-                const auto* Rest = Property->ImportText_Direct(*Value,
-                    Property->ContainerPtrToValuePtr<void>(Replacement.Node.GetMutableMemory()), State, PPF_None,
-                    &ImportErrors);
-                if (!Rest || !FString(Rest).TrimStartAndEnd().IsEmpty() || !ImportErrors.IsEmpty())
-                    return Fail(TEXT("Import failed for ") + Name + TEXT(": ") + ImportErrors);
-            }
 
             *Existing = MoveTemp(Replacement);
             ChangedId = Existing->ID;
